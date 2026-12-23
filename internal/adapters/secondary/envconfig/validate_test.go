@@ -111,3 +111,22 @@ func TestLoadHTTPSettings(t *testing.T) {
 		})
 	}
 }
+
+// A base URL without a scheme used to pass startup and fail every call.
+func TestCheckBaseURL(t *testing.T) {
+	for _, ok := range []string{"", "https://forward.example.com", "https://10.0.0.1:8443/"} {
+		if err := checkBaseURL(ok); err != nil {
+			t.Errorf("checkBaseURL(%q) = %v, want nil", ok, err)
+		}
+	}
+	for raw, want := range map[string]string{
+		"skyforge-fwd.dc.example.com": "Did you mean https://skyforge-fwd.dc.example.com?",
+		"http://forward.example.com":  "must be an https:// URL",
+		"https://":                    "must be an https:// URL",
+	} {
+		err := checkBaseURL(raw)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("checkBaseURL(%q) = %v, want an error containing %q", raw, err, want)
+		}
+	}
+}

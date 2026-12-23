@@ -14,6 +14,9 @@ import (
 // validate refuses settings that are unsafe or cannot work, so the server
 // fails at startup with a clear message instead of misbehaving later.
 func validate(cfg *Config, log ports.Logger) error {
+	if err := checkBaseURL(cfg.Forward.APIBaseURL); err != nil {
+		return err
+	}
 	if err := checkCAFile("FORWARD_CA_CERT_PATH", cfg.Forward.CACertPath); err != nil {
 		return err
 	}
@@ -60,6 +63,25 @@ func validate(cfg *Config, log ports.Logger) error {
 		log.Warn("SECURITY WARNING: FORWARD_HTTP_AUTH_MODE=none - anyone who can reach the server can use it")
 	default:
 		return fmt.Errorf("FORWARD_HTTP_AUTH_MODE must be api-key, jwt or none, not %q", h.AuthMode)
+	}
+	return nil
+}
+
+// checkBaseURL refuses a FORWARD_API_BASE_URL that cannot work. Without it, a
+// bare host name such as forward.example.com is accepted at startup and every
+// call then fails with `unsupported protocol scheme ""`. An unset URL is left
+// to the commands that need it, which say so themselves.
+func checkBaseURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.Scheme != "https" {
+		hint := ""
+		if err == nil && u.Scheme == "" {
+			hint = fmt.Sprintf(" Did you mean https://%s?", strings.TrimSuffix(raw, "/"))
+		}
+		return fmt.Errorf("FORWARD_API_BASE_URL must be an https:// URL such as https://forward.example.com, not %q.%s", raw, hint)
 	}
 	return nil
 }

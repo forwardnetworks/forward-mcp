@@ -55,6 +55,13 @@ type MockForwardClient struct {
 	deletedChecks     []string
 	deviceFiles       []domain.DeviceFile
 	deviceFileContent string
+
+	// Per-call answers for find and compare_reachability
+	checkFn        func(snapshotID string, check *domain.NewNetworkCheck) *domain.NetworkCheckResult
+	checkSeq       int
+	createdChecks  int
+	bulkBySnapshot map[string][]domain.PathSearchBulkResponse
+	nqeByQuery     map[string]*domain.NQERunResult
 }
 
 var _ ports.ForwardAPI = (*MockForwardClient)(nil)
@@ -232,6 +239,9 @@ func (m *MockForwardClient) UpdateNetwork(ctx context.Context, networkID string,
 func (m *MockForwardClient) SearchPathsBulk(ctx context.Context, networkID string, request *domain.PathSearchBulkRequest, snapshotID string) ([]domain.PathSearchBulkResponse, error) {
 	if m.shouldError {
 		return nil, &MockError{m.errorMessage}
+	}
+	if r, ok := m.bulkBySnapshot[snapshotID]; ok {
+		return r, nil
 	}
 	var responses []domain.PathSearchBulkResponse
 	for range request.Queries {
@@ -542,6 +552,13 @@ func (m *MockForwardClient) CreateCheck(ctx context.Context, snapshotID string, 
 	m.lastCheck, m.lastPersistent = check, persistent
 	if m.createCheckErr != nil {
 		return nil, m.createCheckErr
+	}
+	m.createdChecks++
+	if m.checkFn != nil {
+		m.checkSeq++
+		r := m.checkFn(snapshotID, check)
+		r.ID = fmt.Sprintf("chk-%d", m.checkSeq)
+		return r, nil
 	}
 	return m.checkCreated, nil
 }
@@ -2072,6 +2089,9 @@ func (m *MockForwardClient) RunNQEQueryByString(ctx context.Context, params *dom
 	m.mu.Lock()
 	m.lastQueryText = params.Query
 	m.mu.Unlock()
+	if r, ok := m.nqeByQuery[params.Query]; ok {
+		return r, nil
+	}
 	if r, ok := m.nqeTextResults[params.SnapshotID]; ok {
 		return r, nil
 	}

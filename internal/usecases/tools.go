@@ -475,17 +475,41 @@ type GetAliasArgs struct {
 
 // RunIntentCheckArgs contains parameters for a temporary intent check.
 type RunIntentCheckArgs struct {
+	NetworkID     string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	SnapshotID    string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
+	CheckType     string `json:"check_type,omitempty" jsonschema:"Options: Reachability (all matching traffic must be delivered), Isolation (none may be delivered), Existential (at least one path must be delivered). Optional; default Reachability."`
+	From          string `json:"from" jsonschema:"Traffic source, interpreted by from_type: a host group name, hostname, IP, subnet, device, or zone. Required."`
+	FromType      string `json:"from_type,omitempty" jsonschema:"How to read from. Options: host_group, host, subnet, device, device_group, interface_group, security_zone. Optional; default host."`
+	FromDevice    string `json:"from_device,omitempty" jsonschema:"Firewall that owns the zone when from_type is security_zone (required then); device holding the subnet for subnet (optional). Ignored otherwise."`
+	To            string `json:"to" jsonschema:"Traffic destination, interpreted by to_type like from. Required."`
+	ToType        string `json:"to_type,omitempty" jsonschema:"How to read to. Same options as from_type. Optional; default host."`
+	ToDevice      string `json:"to_device,omitempty" jsonschema:"Like from_device, for to."`
+	IPProto       string `json:"ip_proto,omitempty" jsonschema:"IP protocol number, for example 6 for TCP or 17 for UDP. Optional; any protocol if omitted. Required when dst_port is set."`
+	DstPort       string `json:"dst_port,omitempty" jsonschema:"Destination port or range, for example 3306 or 8000-8080. Optional; any port if omitted."`
+	ExpandMembers bool   `json:"expand_members,omitempty" jsonschema:"Run one check per member of the host group on the from side (or the to side if only it is a host group) and return a per-host table. Optional; default false. Checks at most 25 members."`
+}
+
+// FindArgs contains parameters for resolving a name or address.
+type FindArgs struct {
 	NetworkID  string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
 	SnapshotID string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
-	CheckType  string `json:"check_type,omitempty" jsonschema:"Options: Reachability (all matching traffic must be delivered), Isolation (none may be delivered), Existential (at least one path must be delivered). Optional; default Reachability."`
-	From       string `json:"from" jsonschema:"Traffic source, interpreted by from_type: a host group name, hostname, IP, subnet, device, or zone. Required."`
-	FromType   string `json:"from_type,omitempty" jsonschema:"How to read from. Options: host_group, host, subnet, device, device_group, interface_group, security_zone. Optional; default host."`
-	FromDevice string `json:"from_device,omitempty" jsonschema:"Firewall that owns the zone when from_type is security_zone (required then); device holding the subnet for subnet (optional). Ignored otherwise."`
-	To         string `json:"to" jsonschema:"Traffic destination, interpreted by to_type like from. Required."`
-	ToType     string `json:"to_type,omitempty" jsonschema:"How to read to. Same options as from_type. Optional; default host."`
-	ToDevice   string `json:"to_device,omitempty" jsonschema:"Like from_device, for to."`
-	IPProto    string `json:"ip_proto,omitempty" jsonschema:"IP protocol number, for example 6 for TCP or 17 for UDP. Optional; any protocol if omitted. Required when dst_port is set."`
-	DstPort    string `json:"dst_port,omitempty" jsonschema:"Destination port or range, for example 3306 or 8000-8080. Optional; any port if omitted."`
+	Query      string `json:"query" jsonschema:"A name, IP address or MAC address, matched case-insensitively as a substring (IPs and MACs exactly). Required. Examples: ATL-WEB-servers, 10.55.101.11, ATL-DB."`
+	Limit      int    `json:"limit,omitempty" jsonschema:"Maximum matches per kind. Optional; default 20, max 100."`
+}
+
+// CompareReachabilityArgs contains parameters for comparing reachability
+// between two snapshots.
+type CompareReachabilityArgs struct {
+	NetworkID      string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	BeforeSnapshot string `json:"before_snapshot" jsonschema:"Snapshot to compare from, usually the one before a change. Required. Use list_snapshots; notes such as Pre-Change help."`
+	AfterSnapshot  string `json:"after_snapshot,omitempty" jsonschema:"Snapshot to compare to. Optional; defaults to latest."`
+	From           string `json:"from" jsonschema:"Traffic source: a host group name or a host IP. Required."`
+	FromType       string `json:"from_type,omitempty" jsonschema:"Options: host_group (each member is compared), host. Optional; default host."`
+	To             string `json:"to" jsonschema:"Traffic destination, interpreted by to_type. Required. An IP or subnet also lets the tool trace changed sources and name the device whose verdict flipped."`
+	ToType         string `json:"to_type,omitempty" jsonschema:"Options: host, host_group, subnet, device, device_group, interface_group, security_zone. Optional; default host."`
+	ToDevice       string `json:"to_device,omitempty" jsonschema:"Firewall that owns the zone when to_type is security_zone (required then)."`
+	IPProto        string `json:"ip_proto,omitempty" jsonschema:"IP protocol number, for example 6 for TCP. Optional; any protocol if omitted. Required when dst_port is set."`
+	DstPort        string `json:"dst_port,omitempty" jsonschema:"Destination port or range, for example 3306. Optional; any port if omitted."`
 }
 
 // GetDeviceFileArgs contains parameters for reading a device's collected files.

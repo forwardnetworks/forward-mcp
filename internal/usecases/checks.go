@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -199,9 +200,46 @@ func buildIntentCheck(args RunIntentCheckArgs) (*domain.NewNetworkCheck, error) 
 	}, nil
 }
 
-// RunIntentCheck creates a non-persistent intent check, reads its result and
-// diagnosis, and deletes it again, whatever happens in between.
-func (s *Service) RunIntentCheck(ctx context.Context, args RunIntentCheckArgs) (res *Result, err error) {
+// maxExpandedMembers caps how many members of a host group are checked one by
+// one, since each member costs a check per snapshot.
+const maxExpandedMembers = 25
+
+// runCheck creates a non-persistent check, reads its diagnosis when it fails,
+// and deletes it again whatever happens in between. warning is non-empty when
+// the deletion failed, and names the check to remove by hand.
+func (s *Service) runCheck(ctx context.Context, snapshotID string, check *domain.NewNetworkCheck) (result *domain.NetworkCheckResult, warning string, err error) {
+	created, err := s.forwardClient.CreateCheck(ctx, snapshotID, check, false)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to run the %s check in snapshot %s: %w. If a name was not found, check it with find, list_aliases or list_devices", check.Definition.CheckType, snapshotID, err)
+	}
+	if created == nil || created.ID == "" {
+		return nil, "", fmt.Errorf("the Forward API accepted the %s check but returned no check ID, so its result cannot be read. Look for it under Intent Checks in snapshot %s", check.Definition.CheckType, snapshotID)
+	}
+
+	defer func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkCleanupTimeout)
+		defer cancel()
+		if derr := s.forwardClient.DeleteCheck(cctx, snapshotID, created.ID); derr != nil {
+			s.logger.Warn("could not delete temporary check %s in snapshot %s: %v", created.ID, snapshotID, derr)
+			warning = fmt.Sprintf("Warning: the temporary check %s could not be deleted from snapshot %s (%v). Remove it in the Forward UI under Intent Checks.", created.ID, snapshotID, derr)
+		}
+	}()
+
+	result = created
+	if created.Status == "FAIL" {
+		// The diagnosis is returned only when the check is read by ID.
+		if full, gerr := s.forwardClient.GetCheck(ctx, snapshotID, created.ID); gerr == nil {
+			result = full
+		} else {
+			s.logger.Warn("could not read the diagnosis of check %s: %v", created.ID, gerr)
+		}
+	}
+	return result, "", nil
+}
+
+// RunIntentCheck runs one temporary intent check, or with expand_members one
+// per member of a host group.
+func (s *Service) RunIntentCheck(ctx context.Context, args RunIntentCheckArgs) (*Result, error) {
 	s.logToolCall("run_intent_check", args, nil)
 	check, err := buildIntentCheck(args)
 	if err != nil {
@@ -211,38 +249,140 @@ func (s *Service) RunIntentCheck(ctx context.Context, args RunIntentCheckArgs) (
 	if err != nil {
 		return nil, err
 	}
+	if args.ExpandMembers {
+		return s.runExpandedCheck(ctx, snapshotID, args)
+	}
 
-	created, err := s.forwardClient.CreateCheck(ctx, snapshotID, check, false)
+	result, warning, err := s.runCheck(ctx, snapshotID, check)
 	if err != nil {
-		return nil, fmt.Errorf("failed to run the %s check in snapshot %s: %w. If a name was not found, check it with list_aliases or list_devices", check.Definition.CheckType, snapshotID, err)
+		return nil, err
 	}
-	if created == nil || created.ID == "" {
-		return nil, fmt.Errorf("the Forward API accepted the %s check but returned no check ID, so its result cannot be read. Look for it under Intent Checks in snapshot %s", check.Definition.CheckType, snapshotID)
+	text := formatCheckResult(check, snapshotID, result)
+	if warning != "" {
+		text += "\n" + warning
+	}
+	return textResult(text), nil
+}
+
+// runExpandedCheck checks each member of the host group on one side.
+func (s *Service) runExpandedCheck(ctx context.Context, snapshotID string, args RunIntentCheckArgs) (*Result, error) {
+	side := ""
+	switch {
+	case strings.EqualFold(args.FromType, "host_group"):
+		side = "from"
+	case strings.EqualFold(args.ToType, "host_group"):
+		side = "to"
+	default:
+		return nil, fmt.Errorf("expand_members needs from_type or to_type host_group. Use find or list_aliases to find the group name")
+	}
+	group := args.From
+	if side == "to" {
+		group = args.To
+	}
+	members, err := s.aliasMembers(ctx, snapshotID, group)
+	if err != nil {
+		return nil, err
+	}
+	truncated := len(members) > maxExpandedMembers
+	if truncated {
+		members = members[:maxExpandedMembers]
 	}
 
-	cleanup := ""
-	defer func() {
-		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkCleanupTimeout)
-		defer cancel()
-		if derr := s.forwardClient.DeleteCheck(cctx, snapshotID, created.ID); derr != nil {
-			s.logger.Warn("run_intent_check: could not delete temporary check %s in snapshot %s: %v", created.ID, snapshotID, derr)
-			cleanup = fmt.Sprintf("\n\nWarning: the temporary check %s could not be deleted from snapshot %s (%v). Remove it in the Forward UI under Intent Checks.", created.ID, snapshotID, derr)
-		}
-		if res != nil {
-			res.Text += cleanup
-		}
-	}()
-
-	result := created
-	if created.Status == "FAIL" {
-		// The diagnosis is returned only when the check is read by ID.
-		if full, gerr := s.forwardClient.GetCheck(ctx, snapshotID, created.ID); gerr == nil {
-			result = full
+	var b strings.Builder
+	kind := ""
+	failed := 0
+	for _, m := range members {
+		one := args
+		one.ExpandMembers = false
+		if side == "from" {
+			one.From, one.FromType = m.Address, "host"
 		} else {
-			s.logger.Warn("run_intent_check: could not read the diagnosis of check %s: %v", created.ID, gerr)
+			one.To, one.ToType = m.Address, "host"
+		}
+		check, err := buildIntentCheck(one)
+		if err != nil {
+			return nil, err
+		}
+		kind = check.Definition.CheckType
+		result, warning, err := s.runCheck(ctx, snapshotID, check)
+		if err != nil {
+			fmt.Fprintf(&b, "- %s: ERROR (%v)\n", m, err)
+			continue
+		}
+		if result.Status != "PASS" {
+			failed++
+		}
+		fmt.Fprintf(&b, "- %s: %s, %d violations\n", m, result.Status, result.NumViolations)
+		if warning != "" {
+			fmt.Fprintf(&b, "  %s\n", warning)
 		}
 	}
-	return textResult(formatCheckResult(check, snapshotID, result)), nil
+
+	head := fmt.Sprintf("%s check per member of %s (%s side) in snapshot %s: %d of %d not PASS\n",
+		kind, group, side, snapshotID, failed, len(members))
+	if truncated {
+		head += fmt.Sprintf("Only the first %d members were checked.\n", maxExpandedMembers)
+	}
+	return textResult(head + b.String()), nil
+}
+
+// aliasMember is one host of a host group: its name when known, and the
+// address a host filter or path search can take.
+type aliasMember struct {
+	Name    string
+	Address string
+}
+
+func (m aliasMember) String() string {
+	if m.Name == "" || m.Name == m.Address {
+		return m.Address
+	}
+	return fmt.Sprintf("%s %s", m.Name, m.Address)
+}
+
+// aliasMembers resolves a HOSTS alias to its hosts, preferring the resolved
+// hosts (name plus address) over the raw values, which may be names or IPs.
+func (s *Service) aliasMembers(ctx context.Context, snapshotID, name string) ([]aliasMember, error) {
+	raw, err := s.forwardClient.GetAlias(ctx, snapshotID, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read host group %q in snapshot %s: %w. Names are case-sensitive; use find or list_aliases", name, snapshotID, err)
+	}
+	var alias struct {
+		Type          string          `json:"type"`
+		Values        json.RawMessage `json:"values"`
+		ResolvedValue struct {
+			Hosts []struct {
+				Name    string   `json:"name"`
+				Subnets []string `json:"subnets"`
+			} `json:"hosts"`
+		} `json:"resolvedValue"`
+	}
+	if err := json.Unmarshal(raw, &alias); err != nil {
+		return nil, fmt.Errorf("host group %q could not be read: %w", name, err)
+	}
+	if alias.Type != "" && alias.Type != "HOSTS" {
+		return nil, fmt.Errorf("%q is a %s alias, not a host group, so it has no hosts to expand", name, alias.Type)
+	}
+
+	var members []aliasMember
+	for _, h := range alias.ResolvedValue.Hosts {
+		if len(h.Subnets) == 0 {
+			continue
+		}
+		members = append(members, aliasMember{Name: h.Name, Address: strings.TrimSuffix(h.Subnets[0], "/32")})
+	}
+	if len(members) == 0 {
+		var values []string
+		_ = json.Unmarshal(alias.Values, &values)
+		for _, v := range values {
+			members = append(members, aliasMember{Address: strings.TrimSuffix(v, "/32")})
+		}
+	}
+	if len(members) == 0 {
+		return nil, fmt.Errorf("host group %q in snapshot %s has no members", name, snapshotID)
+	}
+	sort.Slice(members, func(i, j int) bool { return members[i].Address < members[j].Address })
+	return members, nil
 }
 
 // formatCheckResult renders a check result for the model.

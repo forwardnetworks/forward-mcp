@@ -115,13 +115,15 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	"analyze_nqe_result_sql":   annReadOnly,
 	"search_bloom_filter":      annReadOnly,
 	"get_bloom_filter_stats":   annReadOnly,
+	"find":                     annReadOnly,
 	"list_aliases":             annReadOnly,
 	"get_alias":                annReadOnly,
 	"get_device_file":          annReadOnly,
 
 	// Creates a temporary intent check and deletes it before returning; the
 	// network and its saved checks are left as they were.
-	"run_intent_check": annCreate,
+	"run_intent_check":     annCreate,
+	"compare_reachability": annCreate,
 
 	// Additive creation tools.
 	"create_network":  annCreate,
@@ -305,6 +307,14 @@ func registerTools(server *mcp.Server, s *usecases.Service) error {
 		s.SetDefaultNetwork)
 
 	// Object model: aliases, intent checks, device files
+	addTool(server, "find",
+		"Tool to resolve a name, IP or MAC to the Forward objects it matches: aliases (host groups and others), inferred hosts, security zones, devices, device tags and locations. Use first whenever a question names something, before searching configs or guessing a type. Requires query. Network and snapshot optional; default network and latest snapshot. Returns each match with how to use it in other tools.",
+		s.Find)
+
+	addTool(server, "compare_reachability",
+		"Tool to compare whether traffic is delivered in two snapshots, per source host. Use when asking what a change broke or fixed, such as which members of a host group lost access to a server. Requires before_snapshot, from and to; after_snapshot defaults to latest. from_type is host_group (each member) or host. Set ip_proto with dst_port. With an IP or subnet as to, a changed source is traced in both snapshots and the devices whose ACL verdict flipped are named. Uses temporary intent checks, deleted before this returns. Returns per source: before, after, changed.",
+		s.CompareReachability)
+
 	addTool(server, "list_aliases",
 		"Tool to list a snapshot's aliases: host groups (HOSTS), device groups, interface groups, header sets and logical networks. Use when a name such as ATL-WEB-servers is not a device, tag or config object, or before run_intent_check with a group. Network and snapshot optional; default network and latest snapshot. Returns alias names and types.",
 		s.ListAliases)
@@ -314,7 +324,7 @@ func registerTools(server *mcp.Server, s *usecases.Service) error {
 		s.GetAlias)
 
 	addTool(server, "run_intent_check",
-		"Tool to test whether traffic between two locations is delivered, using a Forward intent check. Use when the source or destination is a host group, zone or device group, which search_paths cannot take, or to answer which of a group cannot reach a destination. Requires from and to; from_type and to_type default to host. check_type defaults to Reachability; use Isolation to verify a block. Set ip_proto with dst_port. The check is temporary and deleted before this returns. Returns PASS or FAIL, the violation count, and the diagnosis of a failure.",
+		"Tool to test whether traffic between two locations is delivered, using a Forward intent check. Use when the source or destination is a host group, zone or device group, which search_paths cannot take, or to answer which of a group cannot reach a destination. Requires from and to; from_type and to_type default to host. check_type defaults to Reachability; use Isolation to verify a block. Set ip_proto with dst_port. expand_members runs one check per host of a host group. Checks are temporary and deleted before this returns. Returns PASS or FAIL, the violation count and diagnosis, or a per-host table.",
 		s.RunIntentCheck)
 
 	addTool(server, "get_device_file",
