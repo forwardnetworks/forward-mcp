@@ -115,6 +115,13 @@ var toolAnnotations = map[string]*mcp.ToolAnnotations{
 	"analyze_nqe_result_sql":   annReadOnly,
 	"search_bloom_filter":      annReadOnly,
 	"get_bloom_filter_stats":   annReadOnly,
+	"list_aliases":             annReadOnly,
+	"get_alias":                annReadOnly,
+	"get_device_file":          annReadOnly,
+
+	// Creates a temporary intent check and deletes it before returning; the
+	// network and its saved checks are left as they were.
+	"run_intent_check": annCreate,
 
 	// Additive creation tools.
 	"create_network":  annCreate,
@@ -296,6 +303,23 @@ func registerTools(server *mcp.Server, s *usecases.Service) error {
 	addTool(server, "set_default_network",
 		"Tool to set the default network for all subsequent operations. Use when working with a single network to avoid repeating network_id in every tool call. Accepts network ID or network name. Applies to all tools until changed.",
 		s.SetDefaultNetwork)
+
+	// Object model: aliases, intent checks, device files
+	addTool(server, "list_aliases",
+		"Tool to list a snapshot's aliases: host groups (HOSTS), device groups, interface groups, header sets and logical networks. Use when a name such as ATL-WEB-servers is not a device, tag or config object, or before run_intent_check with a group. Network and snapshot optional; default network and latest snapshot. Returns alias names and types.",
+		s.ListAliases)
+
+	addTool(server, "get_alias",
+		"Tool to read one alias and its members, such as the hosts, subnets and locations of a host group. Use when you need to know what a named group contains. Requires name (case-sensitive; see list_aliases). Network and snapshot optional; default network and latest snapshot. Returns the alias definition.",
+		s.GetAlias)
+
+	addTool(server, "run_intent_check",
+		"Tool to test whether traffic between two locations is delivered, using a Forward intent check. Use when the source or destination is a host group, zone or device group, which search_paths cannot take, or to answer which of a group cannot reach a destination. Requires from and to; from_type and to_type default to host. check_type defaults to Reachability; use Isolation to verify a block. Set ip_proto with dst_port. The check is temporary and deleted before this returns. Returns PASS or FAIL, the violation count, and the diagnosis of a failure.",
+		s.RunIntentCheck)
+
+	addTool(server, "get_device_file",
+		"Tool to read the raw data collected from a device: configuration, show output and other files, including firewall policy that config search cannot parse. Use when you need the exact text a device returned. Requires device; omit file_name to list the device's files. match filters lines case-insensitively. Network and snapshot optional; default network and latest snapshot. Returns file names and sizes, or file text capped by max_bytes.",
+		s.GetDeviceFile)
 
 	// Semantic Cache and AI Enhancement Tools
 	addTool(server, "get_cache_stats",

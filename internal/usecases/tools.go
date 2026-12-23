@@ -456,3 +456,44 @@ type SkillsListArgs struct {
 type SkillsGetArgs struct {
 	URI string `json:"uri" jsonschema:"Skill URI. Required. Format: skill://<skill-name>/SKILL.md"`
 }
+
+// Alias, intent check and device file tool arguments
+
+// ListAliasesArgs contains parameters for listing a snapshot's aliases.
+type ListAliasesArgs struct {
+	NetworkID  string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	SnapshotID string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
+	Type       string `json:"type,omitempty" jsonschema:"Alias type to keep. Options: HOSTS, DEVICES, INTERFACES, HEADERS, LOGICAL_NETWORK. Optional; all types if omitted."`
+}
+
+// GetAliasArgs contains parameters for reading one alias and its members.
+type GetAliasArgs struct {
+	NetworkID  string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	SnapshotID string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
+	Name       string `json:"name" jsonschema:"Alias name, case-sensitive, for example ATL-WEB-servers. Required. Use list_aliases to find names."`
+}
+
+// RunIntentCheckArgs contains parameters for a temporary intent check.
+type RunIntentCheckArgs struct {
+	NetworkID  string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	SnapshotID string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
+	CheckType  string `json:"check_type,omitempty" jsonschema:"Options: Reachability (all matching traffic must be delivered), Isolation (none may be delivered), Existential (at least one path must be delivered). Optional; default Reachability."`
+	From       string `json:"from" jsonschema:"Traffic source, interpreted by from_type: a host group name, hostname, IP, subnet, device, or zone. Required."`
+	FromType   string `json:"from_type,omitempty" jsonschema:"How to read from. Options: host_group, host, subnet, device, device_group, interface_group, security_zone. Optional; default host."`
+	FromDevice string `json:"from_device,omitempty" jsonschema:"Firewall that owns the zone when from_type is security_zone (required then); device holding the subnet for subnet (optional). Ignored otherwise."`
+	To         string `json:"to" jsonschema:"Traffic destination, interpreted by to_type like from. Required."`
+	ToType     string `json:"to_type,omitempty" jsonschema:"How to read to. Same options as from_type. Optional; default host."`
+	ToDevice   string `json:"to_device,omitempty" jsonschema:"Like from_device, for to."`
+	IPProto    string `json:"ip_proto,omitempty" jsonschema:"IP protocol number, for example 6 for TCP or 17 for UDP. Optional; any protocol if omitted. Required when dst_port is set."`
+	DstPort    string `json:"dst_port,omitempty" jsonschema:"Destination port or range, for example 3306 or 8000-8080. Optional; any port if omitted."`
+}
+
+// GetDeviceFileArgs contains parameters for reading a device's collected files.
+type GetDeviceFileArgs struct {
+	NetworkID  string `json:"network_id,omitempty" jsonschema:"Network ID. Optional if default network is set."`
+	SnapshotID string `json:"snapshot_id,omitempty" jsonschema:"Snapshot ID. Optional; defaults to latest."`
+	Device     string `json:"device" jsonschema:"Device name, exactly as list_devices shows it. Required."`
+	FileName   string `json:"file_name,omitempty" jsonschema:"File to read, for example configuration.txt. Optional; lists the device's files if omitted."`
+	Match      string `json:"match,omitempty" jsonschema:"Case-insensitive text; return only lines containing it, with line numbers. Optional; whole file if omitted."`
+	MaxBytes   int    `json:"max_bytes,omitempty" jsonschema:"Maximum bytes of content to return. Optional; default 60000, max 200000."`
+}
