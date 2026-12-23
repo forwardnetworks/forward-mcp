@@ -5,6 +5,7 @@ package ports
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/forward-mcp/internal/domain"
 )
@@ -52,6 +53,21 @@ type ForwardAPI interface {
 	CreateLocationsBulk(ctx context.Context, networkID string, locations []LocationBulkPatch) error
 	UpdateLocation(ctx context.Context, networkID string, locationID string, update *LocationUpdate) (*Location, error)
 	DeleteLocation(ctx context.Context, networkID string, locationID string) (*Location, error)
+
+	// Aliases, returned as the API's JSON so that member fields absent from
+	// the published schema survive.
+	GetAliases(ctx context.Context, snapshotID string) (json.RawMessage, error)
+	GetAlias(ctx context.Context, snapshotID, name string) (json.RawMessage, error)
+
+	// Intent checks. CreateCheck runs the check before it returns, so the
+	// result's status is final; persistent=false keeps it off later snapshots.
+	CreateCheck(ctx context.Context, snapshotID string, check *NewNetworkCheck, persistent bool) (*NetworkCheckResult, error)
+	GetCheck(ctx context.Context, snapshotID, checkID string) (*NetworkCheckResult, error)
+	DeleteCheck(ctx context.Context, snapshotID, checkID string) error
+
+	// Device data files
+	GetDeviceFiles(ctx context.Context, snapshotID, deviceName string) ([]DeviceFile, error)
+	GetDeviceFileContent(ctx context.Context, snapshotID, deviceName, fileName string) (string, error)
 }
 
 // Domain types carried by ForwardAPI.
@@ -90,4 +106,11 @@ type (
 	LocationCreate         = domain.LocationCreate
 	LocationUpdate         = domain.LocationUpdate
 	LocationBulkPatch      = domain.LocationBulkPatch
+	NewNetworkCheck        = domain.NewNetworkCheck
+	CheckDefinition        = domain.CheckDefinition
+	PathQuery              = domain.PathQuery
+	CheckEndpoint          = domain.CheckEndpoint
+	LocationFilter         = domain.LocationFilter
+	NetworkCheckResult     = domain.NetworkCheckResult
+	DeviceFile             = domain.DeviceFile
 )

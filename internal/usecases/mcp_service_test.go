@@ -3,6 +3,7 @@ package usecases
 import (
 	"sync"
 	"context"
+	"encoding/json"
 	"fmt"
 	"github.com/forward-mcp/internal/adapters/secondary/bloom"
 	"github.com/forward-mcp/internal/adapters/secondary/embeddings"
@@ -42,6 +43,18 @@ type MockForwardClient struct {
 	nqeTextResults  map[string]*domain.NQERunResult // by snapshot ID; RunNQEQueryByString prefers these
 	shouldError     bool
 	errorMessage    string
+
+	// Aliases, intent checks and device files
+	aliases           json.RawMessage            // GetAliases body
+	alias             json.RawMessage            // GetAlias body
+	checkCreated      *domain.NetworkCheckResult // CreateCheck result
+	checkFetched      *domain.NetworkCheckResult // GetCheck result
+	createCheckErr    error
+	lastCheck         *domain.NewNetworkCheck
+	lastPersistent    bool
+	deletedChecks     []string
+	deviceFiles       []domain.DeviceFile
+	deviceFileContent string
 }
 
 var _ ports.ForwardAPI = (*MockForwardClient)(nil)
@@ -509,6 +522,58 @@ func (m *MockForwardClient) DeleteLocation(ctx context.Context, networkID string
 }
 
 // MockError implements the error interface
+func (m *MockForwardClient) GetAliases(ctx context.Context, snapshotID string) (json.RawMessage, error) {
+	if m.shouldError {
+		return nil, &MockError{m.errorMessage}
+	}
+	return m.aliases, nil
+}
+
+func (m *MockForwardClient) GetAlias(ctx context.Context, snapshotID, name string) (json.RawMessage, error) {
+	if m.shouldError {
+		return nil, &MockError{m.errorMessage}
+	}
+	return m.alias, nil
+}
+
+func (m *MockForwardClient) CreateCheck(ctx context.Context, snapshotID string, check *domain.NewNetworkCheck, persistent bool) (*domain.NetworkCheckResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lastCheck, m.lastPersistent = check, persistent
+	if m.createCheckErr != nil {
+		return nil, m.createCheckErr
+	}
+	return m.checkCreated, nil
+}
+
+func (m *MockForwardClient) GetCheck(ctx context.Context, snapshotID, checkID string) (*domain.NetworkCheckResult, error) {
+	if m.checkFetched == nil {
+		return nil, &MockError{"check not found"}
+	}
+	return m.checkFetched, nil
+}
+
+func (m *MockForwardClient) DeleteCheck(ctx context.Context, snapshotID, checkID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.deletedChecks = append(m.deletedChecks, checkID)
+	return nil
+}
+
+func (m *MockForwardClient) GetDeviceFiles(ctx context.Context, snapshotID, deviceName string) ([]domain.DeviceFile, error) {
+	if m.shouldError {
+		return nil, &MockError{m.errorMessage}
+	}
+	return m.deviceFiles, nil
+}
+
+func (m *MockForwardClient) GetDeviceFileContent(ctx context.Context, snapshotID, deviceName, fileName string) (string, error) {
+	if m.shouldError {
+		return "", &MockError{m.errorMessage}
+	}
+	return m.deviceFileContent, nil
+}
+
 type MockError struct {
 	Message string
 }
